@@ -80,6 +80,8 @@ struct Config {
     dlt_null: bool,
     wifi: bool,
     admin_only: bool,
+    skip_sys: bool,
+    force: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -120,6 +122,8 @@ fn parse_args(args: &[String]) -> Result<Config, String> {
         dlt_null: true,
         wifi: false,
         admin_only: false,
+        skip_sys: false,
+        force: false,
     };
 
     let mut i = 0;
@@ -130,6 +134,10 @@ fn parse_args(args: &[String]) -> Result<Config, String> {
             return Ok(cfg);
         } else if a == "/S" || a == "--silent" || a == "-s" {
             cfg.silent = true;
+        } else if a == "--skip-sys" {
+            cfg.skip_sys = true;
+        } else if a == "--force" || a == "-f" {
+            cfg.force = true;
         } else if a == "--install" {
             cfg.mode = Mode::Install;
         } else if a == "--uninstall" || a == "/uninstall" {
@@ -161,6 +169,9 @@ fn parse_args(args: &[String]) -> Result<Config, String> {
         }
         i += 1;
     }
+    if cfg.skip_sys && cfg.force {
+        return Err("Flags conflitantes: não combine --skip-sys com --force.".to_string());
+    }
     Ok(cfg)
 }
 
@@ -170,6 +181,8 @@ fn print_help() {
     println!("Uso: npcap-rust-setup.exe [opções]");
     println!("  --install                  Instala driver, DLL, utilitários e registro (padrão)");
     println!("  /S, --silent               Instalação silenciosa sem confirmação");
+    println!("  --skip-sys                 Mantém drivers\\npcap.sys ativo (atualiza DLLs, CLIs e registro)");
+    println!("  -f, --force                Para o serviço npcap antes de substituir drivers\\npcap.sys");
     println!("  --uninstall                Remove serviço, arquivos e entrada no Painel de Controle");
     println!("  --extract-only <dir>       Apenas extrai os {} arquivos embutidos", PAYLOAD.len());
     println!("  --status                   Mostra status de instalação, serviço e Test Signing");
@@ -330,6 +343,56 @@ mod win {
         }
     }
 
+    fn parse_testsigning_line(bcd_out: &str, ok: bool) -> (Option<bool>, String) {
+        if let Some(line) = bcd_out
+            .lines()
+            .find(|l| l.to_ascii_lowercase().contains("testsigning"))
+        {
+            let trimmed = line.trim().to_string();
+            let val = trimmed
+                .split_whitespace()
+                .last()
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let enabled = match val.as_str() {
+                "yes" | "sim" | "on" | "1" => Some(true),
+                "no" | "não" | "nao" | "off" | "0" => Some(false),
+                _ => None,
+            };
+            (enabled, trimmed)
+        } else if ok {
+            (
+                Some(false),
+                "testsigning desativado (padrão do Windows 11).".to_string(),
+            )
+        } else {
+            (None, format!("falha ao ler BCD ({}).", bcd_out.trim()))
+        }
+    }
+
+    fn query_testsigning() -> (Option<bool>, String) {
+        let (ok, bcd_out) = run_cmd("bcdedit.exe", &["/enum", "{current}"]);
+        parse_testsigning_line(&bcd_out, ok)
+    }
+
+    fn stop_npcap_service() {
+        println!("  [*] Parando serviço npcap (--force)...");
+        let (_ok, out) = run_cmd("sc.exe", &["stop", "npcap"]);
+        let trimmed = out.trim();
+        if !trimmed.is_empty() {
+            println!("  {}", trimmed);
+        }
+        // Wait briefly for STOP_PENDING -> STOPPED so the kernel releases npcap.sys.
+        for _ in 0..10 {
+            let (_qok, qout) = run_cmd("sc.exe", &["query", "npcap"]);
+            let upper = qout.to_ascii_uppercase();
+            if upper.contains("STOPPED") || upper.contains("PARADO") || upper.contains("1060") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+    }
+
     pub fn install(cfg: &Config) -> Result<(), String> {
         println!("=== {} ===", DISPLAY_NAME);
         if !is_elevated() {
@@ -338,15 +401,30 @@ mod win {
             );
         }
 
+        let (testsigning, _) = if cfg.skip_sys {
+            (None, String::new())
+        } else {
+            query_testsigning()
+        };
+
         if !cfg.silent {
             println!("Destino:   {}", cfg.install_dir.display());
             println!(
-                "Opções:    loopback={} dlt_null={} wifi={} admin_only={}",
-                cfg.loopback, cfg.dlt_null, cfg.wifi, cfg.admin_only
+                "Opções:    loopback={} dlt_null={} wifi={} admin_only={} skip_sys={} force={}",
+                cfg.loopback, cfg.dlt_null, cfg.wifi, cfg.admin_only, cfg.skip_sys, cfg.force
             );
             println!();
-            println!("AVISO: npcap.sys não possui assinatura EV/WHQL.");
-            println!("       No Windows 11, para carregar o driver é necessário Test Signing Mode ou assinatura válida.");
+            if cfg.skip_sys {
+                println!("Modo --skip-sys: drivers\\npcap.sys ativo será preservado;");
+                println!("                 apenas DLLs, CLIs, arquivos em System32\\Npcap e registro serão atualizados.");
+            } else {
+                println!("AVISO: npcap.sys não possui assinatura EV/WHQL.");
+                println!("       No Windows 11, para carregar o driver é necessário Test Signing Mode ou assinatura válida.");
+                if testsigning == Some(false) {
+                    println!("       ATENÇÃO: Test Signing está DESATIVADO. Substituir um npcap.sys WHQL pode falhar");
+                    println!("       ao iniciar o serviço (erro 577) e quebrar aplicativos como Questlog.");
+                }
+            }
             print!("Deseja continuar a instalação? [s/N]: ");
             let _ = io::stdout().flush();
             let mut line = String::new();
@@ -364,9 +442,28 @@ mod win {
         let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_string());
         let drivers_dir = PathBuf::from(&windir).join("System32").join("drivers");
         let sys_dst = drivers_dir.join("npcap.sys");
-        if let Some(sys_payload) = PAYLOAD.iter().find(|f| f.name == "npcap.sys") {
-            fs::write(&sys_dst, sys_payload.bytes)
-                .map_err(|e| format!("Falha ao copiar '{}': {}", sys_dst.display(), e))?;
+        if cfg.skip_sys {
+            println!("  [=] Preservando {} ativo (--skip-sys).", sys_dst.display());
+        } else if let Some(sys_payload) = PAYLOAD.iter().find(|f| f.name == "npcap.sys") {
+            if testsigning == Some(false) {
+                eprintln!(
+                    "  [!] AVISO: Test Signing está desativado; substituir npcap.sys WHQL pode gerar erro 577."
+                );
+            }
+            if cfg.force {
+                stop_npcap_service();
+            }
+            fs::write(&sys_dst, sys_payload.bytes).map_err(|e| {
+                if !cfg.force && e.raw_os_error() == Some(32) {
+                    format!(
+                        "Falha ao copiar '{}': {}\nDica: use --skip-sys para atualizar apenas DLLs/CLIs mantendo o driver ativo, ou --force para parar o serviço npcap antes de substituir.",
+                        sys_dst.display(),
+                        e
+                    )
+                } else {
+                    format!("Falha ao copiar '{}': {}", sys_dst.display(), e)
+                }
+            })?;
             println!("  [+] {}", sys_dst.display());
         }
 
@@ -382,20 +479,24 @@ mod win {
         reg_add_dword(PARAMS_KEY, "AdminOnly", cfg.admin_only as u32)?;
         reg_add_sz(PARAMS_KEY, "Edition", "Npcap")?;
 
-        println!("[3/4] Instalando driver via pnputil.exe...");
-        let inf = cfg.install_dir.join("npcap.inf");
-        let (ok, out) = run_cmd("pnputil.exe", &["/add-driver", &inf.to_string_lossy(), "/install"]);
-        println!("  {}", out.trim());
-        if !ok {
-            eprintln!("  [!] Aviso: pnputil retornou erro (comum se npcap.sys não estiver assinado).");
-        }
-        if cfg.loopback {
-            let inf_wfp = cfg.install_dir.join("npcap_wfp.inf");
-            let (_ok2, out2) = run_cmd(
-                "pnputil.exe",
-                &["/add-driver", &inf_wfp.to_string_lossy(), "/install"],
-            );
-            println!("  {}", out2.trim());
+        if cfg.skip_sys {
+            println!("[3/4] Ignorando pnputil.exe (--skip-sys).");
+        } else {
+            println!("[3/4] Instalando driver via pnputil.exe...");
+            let inf = cfg.install_dir.join("npcap.inf");
+            let (ok, out) = run_cmd("pnputil.exe", &["/add-driver", &inf.to_string_lossy(), "/install"]);
+            println!("  {}", out.trim());
+            if !ok {
+                eprintln!("  [!] Aviso: pnputil retornou erro (comum se npcap.sys não estiver assinado).");
+            }
+            if cfg.loopback {
+                let inf_wfp = cfg.install_dir.join("npcap_wfp.inf");
+                let (_ok2, out2) = run_cmd(
+                    "pnputil.exe",
+                    &["/add-driver", &inf_wfp.to_string_lossy(), "/install"],
+                );
+                println!("  {}", out2.trim());
+            }
         }
 
         println!("[4/4] Gravando entrada de desinstalação...");
@@ -470,17 +571,8 @@ mod win {
         if !admin {
             println!("\nBoot config: requer privilégio Admin para ler BCD.");
         } else {
-            let (ok2, bcd_out) = run_cmd("bcdedit.exe", &["/enum", "{current}"]);
-            if let Some(line) = bcd_out
-                .lines()
-                .find(|l| l.to_ascii_lowercase().contains("testsigning"))
-            {
-                println!("\nBoot config: {}", line.trim());
-            } else if ok2 {
-                println!("\nBoot config: testsigning desativado (padrão do Windows 11).");
-            } else {
-                println!("\nBoot config: falha ao ler BCD ({}).", bcd_out.trim());
-            }
+            let (_enabled, msg) = query_testsigning();
+            println!("\nBoot config: {}", msg);
         }
     }
 }
@@ -563,7 +655,31 @@ mod tests {
         assert!(cfg.wifi);
         assert!(!cfg.loopback);
         assert!(cfg.admin_only);
+        assert!(!cfg.skip_sys);
+        assert!(!cfg.force);
         assert_eq!(cfg.install_dir, PathBuf::from(r"C:\Temp\npcap"));
+    }
+
+    #[test]
+    fn parses_skip_sys_and_force_flags() {
+        let cfg_skip = parse_args(&["--skip-sys".into(), "/S".into()]).unwrap();
+        assert!(cfg_skip.skip_sys);
+        assert!(!cfg_skip.force);
+        assert!(cfg_skip.silent);
+
+        let cfg_force = parse_args(&["--force".into()]).unwrap();
+        assert!(cfg_force.force);
+        assert!(!cfg_force.skip_sys);
+
+        let cfg_short = parse_args(&["-f".into()]).unwrap();
+        assert!(cfg_short.force);
+        assert!(!cfg_short.skip_sys);
+    }
+
+    #[test]
+    fn rejects_conflicting_skip_sys_and_force() {
+        assert!(parse_args(&["--skip-sys".into(), "--force".into()]).is_err());
+        assert!(parse_args(&["-f".into(), "--skip-sys".into()]).is_err());
     }
 
     #[test]
