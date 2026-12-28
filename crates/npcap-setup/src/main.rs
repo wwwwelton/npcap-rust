@@ -231,6 +231,7 @@ mod win {
         fn GetCurrentProcess() -> *mut c_void;
         fn CloseHandle(h: *mut c_void) -> i32;
         fn GetOEMCP() -> u32;
+        fn GetACP() -> u32;
         fn MultiByteToWideChar(
             code_page: u32,
             flags: u32,
@@ -241,16 +242,22 @@ mod win {
         ) -> i32;
     }
 
-    fn decode_win_bytes(bytes: &[u8]) -> String {
+    fn decode_win_bytes(bytes: &[u8], code_page: u32) -> String {
         if bytes.is_empty() {
             return String::new();
         }
         if let Ok(s) = std::str::from_utf8(bytes) {
             return s.to_string();
         }
-        let cp = unsafe { GetOEMCP() };
         let needed = unsafe {
-            MultiByteToWideChar(cp, 0, bytes.as_ptr(), bytes.len() as i32, ptr::null_mut(), 0)
+            MultiByteToWideChar(
+                code_page,
+                0,
+                bytes.as_ptr(),
+                bytes.len() as i32,
+                ptr::null_mut(),
+                0,
+            )
         };
         if needed <= 0 {
             return String::from_utf8_lossy(bytes).to_string();
@@ -258,7 +265,7 @@ mod win {
         let mut wide = vec![0u16; needed as usize];
         let written = unsafe {
             MultiByteToWideChar(
-                cp,
+                code_page,
                 0,
                 bytes.as_ptr(),
                 bytes.len() as i32,
@@ -305,10 +312,17 @@ mod win {
     }
 
     fn run_cmd(prog: &str, args: &[&str]) -> (bool, String) {
+        let cp = unsafe {
+            if prog.eq_ignore_ascii_case("pnputil.exe") {
+                GetACP()
+            } else {
+                GetOEMCP()
+            }
+        };
         match Command::new(prog).args(args).output() {
             Ok(out) => {
-                let mut text = decode_win_bytes(&out.stdout);
-                let err = decode_win_bytes(&out.stderr);
+                let mut text = decode_win_bytes(&out.stdout, cp);
+                let err = decode_win_bytes(&out.stderr, cp);
                 if !err.is_empty() {
                     text.push_str(&err);
                 }
