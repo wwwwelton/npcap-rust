@@ -1,0 +1,66 @@
+//! IOCTL control codes from `packetWin7/npf/npf/ioctls.h`.
+
+pub const FILE_DEVICE_TRANSPORT: u32 = 0x0000_0021;
+pub const METHOD_BUFFERED: u32 = 0;
+pub const METHOD_IN_DIRECT: u32 = 1;
+pub const METHOD_OUT_DIRECT: u32 = 2;
+pub const METHOD_NEITHER: u32 = 3;
+pub const FILE_ANY_ACCESS: u32 = 0;
+pub const FILE_READ_DATA: u32 = 0x0001;
+pub const FILE_WRITE_DATA: u32 = 0x0002;
+
+/// Exact Windows `CTL_CODE(DeviceType, Function, Method, Access)` macro.
+#[inline]
+pub const fn ctl_code(device_type: u32, function: u32, method: u32, access: u32) -> u32 {
+    (device_type << 16) | (access << 14) | (function << 2) | method
+}
+
+#[inline]
+pub const fn method_from_ctl_code(ctrl_code: u32) -> u32 {
+    ctrl_code & 0x3
+}
+
+pub const BIOCSETBUFFERSIZE: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa01, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSETF: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa02, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCGSTATS: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa03, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSRTIMEOUT: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa04, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSMODE: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa05, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSWRITEREP: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa06, METHOD_BUFFERED, FILE_WRITE_DATA);
+pub const BIOCSMINTOCOPY: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa07, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSETOID: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa08, METHOD_BUFFERED, FILE_WRITE_DATA);
+pub const BIOCQUERYOID: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa09, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSETDUMPFILENAME: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa0a, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCGEVNAME: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa0b, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSENDPACKETSNOSYNC: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa0c, METHOD_BUFFERED, FILE_WRITE_DATA);
+pub const BIOCSENDPACKETSSYNC: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa0d, METHOD_BUFFERED, FILE_WRITE_DATA);
+pub const BIOCSETDUMPLIMITS: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa0e, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCISDUMPENDED: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa0f, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCISETLOBBEH: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa10, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSETEVENTHANDLE: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa11, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCSTIMESTAMPMODE: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa12, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCGTIMESTAMPMODES: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xa13, METHOD_BUFFERED, FILE_READ_DATA);
+
+// Driver control IOCTLs
+pub const BIOCGETPIDS: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xb01, METHOD_BUFFERED, FILE_READ_DATA);
+pub const BIOCGETINFO: u32 =
+    ctl_code(FILE_DEVICE_TRANSPORT, 0xb02, METHOD_BUFFERED, FILE_READ_DATA);

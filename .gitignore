@@ -1,0 +1,16 @@
+# Build outputs
+/target/
+/crates/*/target/
+/dist/
+
+# Proprietary upstream reference source (clone separately from https://github.com/nmap/npcap)
+/upstream/
+
+# Local Windows signing / debug artifacts
+*.cer
+*.pfx
+*.p12
+*.pdb
+*.exp
+*.lib
+*.cat

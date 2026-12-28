@@ -1,0 +1,18 @@
+# Minimal Cargo configuration for linking a Windows 11 kernel driver (.sys)
+# against WDK 10.0.26100.0 km/x64 libraries via MSVC link.exe.
+# Pass WDK library path via LIB env or build-win11.sh / build-win11.ps1.
+
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "link-arg=/SUBSYSTEM:NATIVE",
+    "-C", "link-arg=/DRIVER",
+    "-C", "link-arg=/ENTRY:DriverEntry",
+    "-C", "link-arg=/NODEFAULTLIB",
+    "-C", "link-arg=/MERGE:.edata=.rdata",
+    "-C", "link-arg=/MERGE:.rustc=.data",
+    "-C", "link-arg=/INTEGRITYCHECK",
+    "-C", "link-arg=/MANIFEST:NO",
+    "-C", "link-arg=bufferoverflowfastfailk.lib",
+    "-C", "target-feature=+crt-static",
+    "-C", "panic=abort",
+]

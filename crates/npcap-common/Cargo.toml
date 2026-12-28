@@ -1,0 +1,15 @@
+[package]
+name = "npcap-common"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Shared ABI types, IOCTLs, BPF validator/VM, timestamps, framing, and helper protocol for npcap-rust (no_std compatible)"
+
+[features]
+default = ["std"]
+alloc = []
+std = ["alloc"]
+
+[lints]
+workspace = true

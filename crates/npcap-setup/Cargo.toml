@@ -1,0 +1,16 @@
+[package]
+name = "npcap-setup"
+version = "1.90.0"
+edition = "2021"
+publish = false
+description = "Self-contained Windows 11 installer (npcap-rust-setup.exe) embedding all npcap-rust artifacts"
+
+[[bin]]
+name = "npcap-rust-setup"
+path = "src/main.rs"
+
+[profile.release]
+lto = "thin"
+opt-level = "z"
+strip = "symbols"
+panic = "abort"

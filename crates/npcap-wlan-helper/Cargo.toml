@@ -1,0 +1,17 @@
+[package]
+name = "npcap-wlan-helper"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "WlanHelper.exe CLI ported to Rust (Windows Native WiFi API)"
+
+[[bin]]
+name = "WlanHelper"
+path = "src/main.rs"
+
+[dependencies]
+npcap-common = { path = "../npcap-common" }
+
+[lints]
+workspace = true

@@ -1,0 +1,22 @@
+[package]
+name = "npcap-npf-sys"
+version = "1.90.0"
+edition = "2021"
+publish = false
+description = "Windows 11 kernel-mode NDIS 6.x LWF + WFP loopback packet capture driver (npcap.sys) in Rust"
+
+[lib]
+name = "npcap"
+crate-type = ["cdylib"]
+
+[dependencies]
+npcap-common = { path = "../npcap-common", default-features = false, features = ["alloc"] }
+
+[profile.release]
+opt-level = 2
+lto = false
+panic = "abort"
+overflow-checks = false
+
+[profile.dev]
+panic = "abort"

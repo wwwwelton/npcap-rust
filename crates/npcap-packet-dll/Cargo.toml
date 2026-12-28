@@ -1,0 +1,17 @@
+[package]
+name = "npcap-packet-dll"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "Packet.dll C-ABI compatible user-mode library for npcap-rust (Windows 11)"
+
+[lib]
+name = "packet"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+npcap-common = { path = "../npcap-common" }
+
+[lints]
+workspace = true

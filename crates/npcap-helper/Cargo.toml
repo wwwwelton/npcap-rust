@@ -1,0 +1,17 @@
+[package]
+name = "npcap-helper"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "NpcapHelper.exe privileged named-pipe helper ported to Rust"
+
+[[bin]]
+name = "NpcapHelper"
+path = "src/main.rs"
+
+[dependencies]
+npcap-common = { path = "../npcap-common" }
+
+[lints]
+workspace = true

@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/npcap-common",
+    "crates/npcap-packet-dll",
+    "crates/npcap-wpcap-dll",
+    "crates/npcap-query",
+    "crates/npcap-helper",
+    "crates/npcap-wlan-helper",
+    "crates/npcap-install",
+]
+# npcap-npf-sys is a #![no_std] Windows kernel driver built with WDK/MSVC
+# separately (see crates/npcap-npf-sys/Cargo.toml and installer/build-win11.sh).
+exclude = [
+    "crates/npcap-npf-sys",
+    "crates/npcap-setup",
+    "upstream",
+]
+
+[workspace.package]
+version = "1.90.0"
+edition = "2021"
+authors = ["npcap-rust port (based on Npcap by Nmap Software LLC)"]
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+[profile.release]
+lto = "thin"
+opt-level = 3
+strip = "symbols"
+panic = "abort"

@@ -1,0 +1,17 @@
+[package]
+name = "npcap-install"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "NPFInstall.exe Windows 11 driver & service installer CLI ported to Rust"
+
+[[bin]]
+name = "NPFInstall"
+path = "src/main.rs"
+
+[dependencies]
+npcap-common = { path = "../npcap-common" }
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "npcap-query"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "NpcapQuery.exe CLI ported to Rust"
+
+[[bin]]
+name = "NpcapQuery"
+path = "src/main.rs"
+
+[dependencies]
+npcap-common = { path = "../npcap-common" }
+npcap-packet-dll = { path = "../npcap-packet-dll" }
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "npcap-wpcap-dll"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+publish.workspace = true
+description = "wpcap.dll (libpcap C-ABI) layered on npcap-packet-dll for Windows 11 apps (Questlog.gg, Nmap, Wireshark)"
+
+[lib]
+name = "wpcap"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+npcap-common = { path = "../npcap-common" }
+npcap-packet-dll = { path = "../npcap-packet-dll" }
+
+[lints]
+workspace = true
