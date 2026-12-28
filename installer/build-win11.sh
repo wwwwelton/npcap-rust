@@ -40,9 +40,18 @@ else
     echo "Skipped npcap.sys (Windows cargo.exe not found)."
 fi
 
-echo "[5/5] Building self-contained installer npcap-rust-setup.exe..."
+echo "[5/5] Building self-contained installer npcap-rust-setup.exe & release archive..."
 cargo test --manifest-path "$ROOT/crates/npcap-setup/Cargo.toml"
 cargo build --manifest-path "$ROOT/crates/npcap-setup/Cargo.toml" --release --target x86_64-pc-windows-gnu
 cp "$ROOT/crates/npcap-setup/target/x86_64-pc-windows-gnu/release/npcap-rust-setup.exe" "$ROOT/dist/npcap-rust-setup.exe"
+
+python3 -c '
+import zipfile, pathlib
+src = pathlib.Path("'"$DIST"'")
+with zipfile.ZipFile("'"$ROOT/dist/npcap-rust-windows11-x64.zip"'", "w", zipfile.ZIP_DEFLATED) as z:
+    for f in sorted(src.iterdir()):
+        if f.is_file(): z.write(f, f.name)
+'
+(cd "$ROOT/dist" && sha256sum npcap-rust-setup.exe npcap-rust-windows11-x64.zip windows11-x64/* > SHA256SUMS.txt)
 
 ls -lh "$ROOT/dist" "$DIST"

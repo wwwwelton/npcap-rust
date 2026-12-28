@@ -25,9 +25,20 @@ $env:LIB = "$WdkKmLib;$env:LIB"
 cargo build --manifest-path (Join-Path $Root "crates\npcap-npf-sys\Cargo.toml") --release --target x86_64-pc-windows-msvc
 Copy-Item (Join-Path $Root "crates\npcap-npf-sys\target\x86_64-pc-windows-msvc\release\npcap.dll") (Join-Path $Dist "npcap.sys") -Force
 
-Write-Host "[4/4] Building self-contained installer npcap-rust-setup.exe..."
+Write-Host "[4/4] Building self-contained installer npcap-rust-setup.exe & release archive..."
 cargo build --manifest-path (Join-Path $Root "crates\npcap-setup\Cargo.toml") --release --target x86_64-pc-windows-msvc
 Copy-Item (Join-Path $Root "crates\npcap-setup\target\x86_64-pc-windows-msvc\release\npcap-rust-setup.exe") (Join-Path $Root "dist\npcap-rust-setup.exe") -Force
+Compress-Archive -Path (Join-Path $Dist "*") -DestinationPath (Join-Path $Root "dist\npcap-rust-windows11-x64.zip") -Force
+
+$sumFiles = @(
+    (Join-Path $Root "dist\npcap-rust-setup.exe"),
+    (Join-Path $Root "dist\npcap-rust-windows11-x64.zip")
+) + (Get-ChildItem $Dist -File | Sort-Object Name | ForEach-Object { $_.FullName })
+$sumFiles | ForEach-Object {
+    $h = (Get-FileHash -Algorithm SHA256 $_).Hash.ToLower()
+    $n = Split-Path -Leaf $_
+    "$h  $n"
+} | Set-Content -Path (Join-Path $Root "dist\SHA256SUMS.txt") -Encoding ascii
 
 Get-ChildItem (Join-Path $Root "dist")
 Get-ChildItem $Dist

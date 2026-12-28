@@ -15,6 +15,7 @@ const IPPROTO_UDP: u32 = 17;
 /// Compile a simple libpcap filter expression into classic BPF instructions.
 /// Supports `DLT_EN10MB` (1, Ethernet) and `DLT_NULL` (0, Loopback).
 /// Supports `tcp and (port A or port B)`, `udp port N`, `ip`, `ip6`, `arp`, `icmp`, etc.
+#[allow(dead_code)]
 pub fn compile_filter(expr: &str, snaplen: u32) -> Result<Vec<BpfInsn>, String> {
     compile_filter_dlt(expr, snaplen, 1)
 }
