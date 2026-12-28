@@ -1,0 +1,56 @@
+[Version]
+Signature   = "$Windows NT$"
+Class       = WFPCALLOUTS
+ClassGUID   = {57465043-616C-6C6F-7574-5F636C617373}
+CatalogFile = npcap.cat
+Provider    = %ProviderName%
+DriverVer   = 12/27/2026,1.90.0.1020
+PnpLockDown = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTamd64
+
+[Standard.NTamd64]
+%FilterDesc% = Install, nmap_npcap
+
+[Install]
+AddReg           = Inst_Ndi
+Characteristics  = 0x40000
+NetCfgInstanceId = "{7daf2ac8-e9f6-4765-a842-f1f5d2501341}"
+CopyFiles        = NpfCopyFiles
+
+[SourceDisksNames]
+1 = %FilterDesc%,"",,
+
+[SourceDisksFiles]
+npcap.sys = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+NpfCopyFiles   = 12
+
+[NpfCopyFiles]
+npcap.sys,,,2
+
+[Inst_Ndi]
+HKR, Ndi, Service,, %ServiceName%
+HKR, Ndi, CoServices, 0x00010000, %ServiceName%
+HKR, Ndi, HelpText,, %HelpText%
+
+[Install.Services]
+AddService = %ServiceName%,, NpfServiceInst
+
+[NpfServiceInst]
+DisplayName    = %FilterDesc%
+ServiceType    = 1
+StartType      = 1
+ErrorControl   = 1
+ServiceBinary  = %12%\npcap.sys
+LoadOrderGroup = NDIS
+Description    = %FilterDesc%
+
+[Strings]
+ProviderName = "npcap-rust"
+ServiceName  = "npcap"
+FilterDesc   = "Npcap Packet Driver (NPCAP)"
+HelpText     = "WFP loopback callout driver for Windows 11 (Rust port)"

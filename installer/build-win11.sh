@@ -24,8 +24,8 @@ cp "$ROOT/target/x86_64-pc-windows-gnu/release/WlanHelper.exe" "$DIST/WlanHelper
 cp "$ROOT/target/x86_64-pc-windows-gnu/release/NPFInstall.exe" "$DIST/NPFInstall.exe"
 
 echo "[3/5] Copying Windows 11 INF manifests..."
-cp "$ROOT/upstream/npcap/packetWin7/npf/npf/npcap.inf" "$DIST/npcap.inf"
-cp "$ROOT/upstream/npcap/packetWin7/npf/npf/npcap_wfp.inf" "$DIST/npcap_wfp.inf"
+cp "$ROOT/installer/npcap.inf" "$DIST/npcap.inf"
+cp "$ROOT/installer/npcap_wfp.inf" "$DIST/npcap_wfp.inf"
 
 echo "[4/5] Building kernel driver npcap.sys via Windows Rust + WDK 10.0.26100.0..."
 WIN_CARGO="/mnt/c/Users/av4t/.cargo/bin/cargo.exe"

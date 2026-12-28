@@ -1,0 +1,209 @@
+name: Build & Release Windows 11
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  DIST_DIR: dist/windows11-x64
+
+jobs:
+  release:
+    name: Build binaries, driver & installer (x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo registry & build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            crates/npcap-npf-sys
+            crates/npcap-setup
+
+      - name: Check npcap-common (no_std) and run unit tests
+        shell: pwsh
+        run: |
+          cargo check -p npcap-common --no-default-features
+          cargo test --workspace
+
+      - name: Build user-mode DLLs & CLIs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:DIST_DIR" | Out-Null
+          cargo build --release --target x86_64-pc-windows-msvc --workspace
+          $out = "target\x86_64-pc-windows-msvc\release"
+          Copy-Item "$out\packet.dll"      "$env:DIST_DIR\Packet.dll" -Force
+          Copy-Item "$out\wpcap.dll"       "$env:DIST_DIR\wpcap.dll" -Force
+          Copy-Item "$out\NpcapQuery.exe"  "$env:DIST_DIR\NpcapQuery.exe" -Force
+          Copy-Item "$out\NpcapHelper.exe" "$env:DIST_DIR\NpcapHelper.exe" -Force
+          Copy-Item "$out\WlanHelper.exe"  "$env:DIST_DIR\WlanHelper.exe" -Force
+          Copy-Item "$out\NPFInstall.exe"  "$env:DIST_DIR\NPFInstall.exe" -Force
+          Copy-Item "installer\npcap.inf"     "$env:DIST_DIR\npcap.inf" -Force
+          Copy-Item "installer\npcap_wfp.inf" "$env:DIST_DIR\npcap_wfp.inf" -Force
+
+      - name: Ensure Windows Driver Kit (WDK) km\x64 libraries
+        shell: pwsh
+        run: |
+          function Find-WdkKmLib {
+            Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\Lib" -Directory -ErrorAction SilentlyContinue |
+              Sort-Object Name -Descending |
+              ForEach-Object { Join-Path $_.FullName "km\x64" } |
+              Where-Object { Test-Path (Join-Path $_ "ndis.lib") } |
+              Select-Object -First 1
+          }
+          $kmLib = Find-WdkKmLib
+          if (-not $kmLib) {
+            Write-Host "WDK km\x64 not found; installing Microsoft.WindowsWDK via winget..."
+            winget install --id Microsoft.WindowsWDK.10.0.26100 --exact --silent --accept-package-agreements --accept-source-agreements
+            $kmLib = Find-WdkKmLib
+          }
+          if (-not $kmLib) {
+            Write-Host "winget did not provide WDK; falling back to Chocolatey..."
+            choco install windowsdriverkit11 -y --no-progress
+            $kmLib = Find-WdkKmLib
+          }
+          if (-not $kmLib) {
+            throw "Could not locate WDK km\x64 libraries (ndis.lib)"
+          }
+          Write-Host "Using WDK km\x64: $kmLib"
+          "WDK_KM_LIB=$kmLib" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build kernel driver (npcap.sys)
+        shell: pwsh
+        run: |
+          $env:LIB = "$env:WDK_KM_LIB;$env:LIB"
+          cargo build --manifest-path "crates\npcap-npf-sys\Cargo.toml" --release --target x86_64-pc-windows-msvc
+          Copy-Item "crates\npcap-npf-sys\target\x86_64-pc-windows-msvc\release\npcap.dll" "$env:DIST_DIR\npcap.sys" -Force
+
+      - name: Generate catalog (npcap.cat) and test-sign driver package
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $kitBin = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory |
+            Where-Object { $_.Name -match '^10\.' } |
+            Sort-Object Name -Descending |
+            Select-Object -First 1).FullName
+          $inf2cat = Join-Path $kitBin "x86\Inf2Cat.exe"
+          $signtool = Join-Path $kitBin "x64\signtool.exe"
+
+          # Ephemeral CI test certificate (private key is NEVER uploaded as an artifact)
+          $cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject "CN=Npcap-Rust CI Test Build (DEV ONLY)" `
+            -KeyAlgorithm RSA `
+            -KeyLength 2048 `
+            -HashAlgorithm SHA256 `
+            -CertStoreLocation "Cert:\CurrentUser\My" `
+            -NotAfter (Get-Date).AddYears(1)
+
+          $sysPath = Join-Path $env:DIST_DIR "npcap.sys"
+          & $signtool sign /v /fd SHA256 /sha1 $cert.Thumbprint $sysPath
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed on npcap.sys" }
+
+          $staging = Join-Path $env:RUNNER_TEMP "npcap-inf2cat"
+          New-Item -ItemType Directory -Force -Path $staging | Out-Null
+          Copy-Item $sysPath "$staging\npcap.sys" -Force
+          Copy-Item (Join-Path $env:DIST_DIR "npcap.inf") "$staging\npcap.inf" -Force
+          Copy-Item (Join-Path $env:DIST_DIR "npcap_wfp.inf") "$staging\npcap_wfp.inf" -Force
+          & $inf2cat /driver:"$staging" /os:10_CO_X64,10_NI_X64,10_GE_X64 /verbose
+          if ($LASTEXITCODE -ne 0) { throw "Inf2Cat failed" }
+
+          $catDst = Join-Path $env:DIST_DIR "npcap.cat"
+          Copy-Item "$staging\npcap.cat" $catDst -Force
+          & $signtool sign /v /fd SHA256 /sha1 $cert.Thumbprint $catDst
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed on npcap.cat" }
+
+          Remove-Item -Recurse -Force $staging -ErrorAction SilentlyContinue
+          "CI_CERT_THUMBPRINT=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build & test self-contained installer (npcap-rust-setup.exe)
+        shell: pwsh
+        run: |
+          cargo test --manifest-path "crates\npcap-setup\Cargo.toml"
+          cargo build --manifest-path "crates\npcap-setup\Cargo.toml" --release --target x86_64-pc-windows-msvc
+          Copy-Item "crates\npcap-setup\target\x86_64-pc-windows-msvc\release\npcap-rust-setup.exe" "dist\npcap-rust-setup.exe" -Force
+
+      - name: Sign installer with ephemeral CI test cert
+        shell: powershell
+        run: |
+          $kitBin = (Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Directory |
+            Where-Object { $_.Name -match '^10\.' } |
+            Sort-Object Name -Descending |
+            Select-Object -First 1).FullName
+          $signtool = Join-Path $kitBin "x64\signtool.exe"
+          & $signtool sign /v /fd SHA256 /sha1 $env:CI_CERT_THUMBPRINT "dist\npcap-rust-setup.exe"
+          if ($LASTEXITCODE -ne 0) { throw "signtool failed on npcap-rust-setup.exe" }
+          # Clean up ephemeral cert from runner store
+          Remove-Item "Cert:\CurrentUser\My\$env:CI_CERT_THUMBPRINT" -Force -ErrorAction SilentlyContinue
+
+      - name: Package zip and generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "$env:DIST_DIR\*" -DestinationPath "dist\npcap-rust-windows11-x64.zip" -Force
+          $files = @(
+            "dist\npcap-rust-setup.exe",
+            "dist\npcap-rust-windows11-x64.zip",
+            "$env:DIST_DIR\npcap.sys",
+            "$env:DIST_DIR\npcap.cat",
+            "$env:DIST_DIR\npcap.inf",
+            "$env:DIST_DIR\npcap_wfp.inf",
+            "$env:DIST_DIR\Packet.dll",
+            "$env:DIST_DIR\wpcap.dll",
+            "$env:DIST_DIR\NpcapQuery.exe",
+            "$env:DIST_DIR\NpcapHelper.exe",
+            "$env:DIST_DIR\WlanHelper.exe",
+            "$env:DIST_DIR\NPFInstall.exe"
+          )
+          $lines = foreach ($f in $files) {
+            $h = (Get-FileHash -Algorithm SHA256 $f).Hash.ToLower()
+            $name = Split-Path -Leaf $f
+            "$h  $name"
+          }
+          $lines | Set-Content -Path "dist\SHA256SUMS.txt" -Encoding ascii
+          Get-Content "dist\SHA256SUMS.txt"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.90.0-b${{ github.run_number }}
+          name: npcap-rust v1.90.0 (build ${{ github.run_number }})
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          body: |
+            Automated Windows 11 x64 build from `${{ github.sha }}`.
+
+            ### Assets
+            - **`npcap-rust-setup.exe`** — Self-contained installer embedding all 10 files (`--install`, `/S`, `--uninstall`, `--status`, `--extract-only <dir>`)
+            - **`npcap-rust-windows11-x64.zip`** — Archive with all binaries, driver, catalog, and INFs
+            - Individual binaries (`npcap.sys`, `npcap.cat`, `Packet.dll`, `wpcap.dll`, `NpcapQuery.exe`, `NpcapHelper.exe`, `WlanHelper.exe`, `NPFInstall.exe`, `npcap.inf`, `npcap_wfp.inf`)
+            - **`SHA256SUMS.txt`** — SHA-256 checksums
+
+            > **Note:** Binaries are signed with an ephemeral self-signed CI test certificate (DEV ONLY). Production Windows 11 kernel driver loading requires EV + WHQL attestation signing; test loading requires Test Signing Mode.
+          files: |
+            dist/npcap-rust-setup.exe
+            dist/npcap-rust-windows11-x64.zip
+            dist/SHA256SUMS.txt
+            dist/windows11-x64/npcap.sys
+            dist/windows11-x64/npcap.cat
+            dist/windows11-x64/npcap.inf
+            dist/windows11-x64/npcap_wfp.inf
+            dist/windows11-x64/Packet.dll
+            dist/windows11-x64/wpcap.dll
+            dist/windows11-x64/NpcapQuery.exe
+            dist/windows11-x64/NpcapHelper.exe
+            dist/windows11-x64/WlanHelper.exe
+            dist/windows11-x64/NPFInstall.exe

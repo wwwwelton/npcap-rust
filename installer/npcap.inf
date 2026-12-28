@@ -1,0 +1,73 @@
+[Version]
+Signature   = "$Windows NT$"
+Class       = NetService
+ClassGUID   = {4D36E974-E325-11CE-BFC1-08002BE10318}
+CatalogFile = npcap.cat
+Provider    = %ProviderName%
+DriverVer   = 12/27/2026,1.90.0.1020
+PnpLockDown = 1
+
+[Manufacturer]
+%ProviderName% = Standard,NTamd64
+
+[Standard.NTamd64]
+%FilterDesc% = FilterInstall, nmap_npcap
+
+[FilterInstall]
+NetCfgInstanceId = "{7daf2ac8-e9f6-4765-a842-f1f5d2501341}"
+CopyFiles        = NpfCopyFiles
+Characteristics  = 0x40000
+AddReg           = FilterInstall.reg
+
+[SourceDisksNames]
+1 = %FilterDesc%,"",,
+
+[SourceDisksFiles]
+npcap.sys = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+NpfCopyFiles   = 12
+
+[NpfCopyFiles]
+npcap.sys,,,2
+
+[FilterInstall.reg]
+HKR, Ndi, Service,, %ServiceName%
+HKR, Ndi, CoServices, 0x00010000, %ServiceName%
+HKR, Ndi, HelpText,, %HelpText%
+HKR, Ndi, FilterClass,, compression
+HKR, Ndi, FilterType, 0x00010001, 2
+HKR, Ndi, FilterRunType, 0x00010001, 2
+HKR, Ndi\Interfaces, UpperRange,, noupper
+HKR, Ndi\Interfaces, LowerRange,, "nolower, ndis5"
+HKR, Ndi\Interfaces, FilterMediaTypes,, "ethernet, wan, ppip, wlan, bluetooth, ndis5, vwifi, flpp4, flpp6, nolower"
+
+[FilterInstall.Services]
+AddService = %ServiceName%,, FilterService
+
+[FilterInstall.Remove.Services]
+DelService = %ServiceName%, 0x200
+
+[FilterService]
+DisplayName    = %FilterDesc%
+ServiceType    = 1
+StartType      = 1
+ErrorControl   = 1
+ServiceBinary  = %12%\npcap.sys
+LoadOrderGroup = NDIS
+Description    = %FilterDesc%
+AddReg         = FilterParams.reg
+
+[FilterParams.reg]
+HKR, Parameters, LoopbackSupport, 0x00010001, 1
+HKR, Parameters, DltNull, 0x00010001, 1
+HKR, Parameters, AdminOnly, 0x00010001, 0
+HKR, Parameters, Dot11Support, 0x00010001, 0
+HKR, Parameters, Edition,, "Npcap"
+
+[Strings]
+ProviderName = "npcap-rust"
+ServiceName  = "npcap"
+FilterDesc   = "Npcap Packet Driver (NPCAP)"
+HelpText     = "NDIS 6.x Lightweight Filter and WFP loopback packet capture driver (Rust port)"

@@ -16,8 +16,8 @@ Copy-Item (Join-Path $Root "target\x86_64-pc-windows-msvc\release\WlanHelper.exe
 Copy-Item (Join-Path $Root "target\x86_64-pc-windows-msvc\release\NPFInstall.exe") (Join-Path $Dist "NPFInstall.exe") -Force
 
 Write-Host "[2/4] Copying INF manifests..."
-Copy-Item (Join-Path $Root "upstream\npcap\packetWin7\npf\npf\npcap.inf") (Join-Path $Dist "npcap.inf") -Force
-Copy-Item (Join-Path $Root "upstream\npcap\packetWin7\npf\npf\npcap_wfp.inf") (Join-Path $Dist "npcap_wfp.inf") -Force
+Copy-Item (Join-Path $Root "installer\npcap.inf") (Join-Path $Dist "npcap.inf") -Force
+Copy-Item (Join-Path $Root "installer\npcap_wfp.inf") (Join-Path $Dist "npcap_wfp.inf") -Force
 
 Write-Host "[3/4] Building kernel driver npcap.sys (WDK 10.0.26100.0)..."
 $WdkKmLib = "C:\Program Files (x86)\Windows Kits\10\Lib\10.0.26100.0\km\x64"
