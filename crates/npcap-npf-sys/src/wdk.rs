@@ -80,6 +80,8 @@ pub const NDIS_OID_REQUEST_REVISION_1: UCHAR = 1;
 pub const NDIS_SIZEOF_OID_REQUEST_REVISION_1: USHORT = 236;
 pub const NDIS_REQUEST_QUERY_INFORMATION: i32 = 0;
 pub const NDIS_REQUEST_SET_INFORMATION: i32 = 1;
+pub const NDIS_REQUEST_METHOD: i32 = 12;
+pub const NDIS_CLONE_OID_TAG: ULONG = u32::from_le_bytes(*b"NpCO");
 pub const NDIS_STATUS_PENDING: NDIS_STATUS = 0x0000_0103;
 pub const NDIS_STATUS_ADAPTER_REMOVED: NDIS_STATUS = 0xC001_0018u32 as i32;
 pub const NDIS_PROTOCOL_ID_DEFAULT: UCHAR = 0x00;
@@ -250,6 +252,7 @@ impl NdisOidRequestBuf {
         buf: PVOID,
         buf_len: u32,
         ctx_ptr: PVOID,
+        magic: usize,
     ) {
         let base = self.raw.as_mut_ptr();
         unsafe {
@@ -262,6 +265,7 @@ impl NdisOidRequestBuf {
             base.add(40).cast::<PVOID>().write(buf);
             base.add(48).cast::<u32>().write(buf_len);
             base.add(216).cast::<PVOID>().write(ctx_ptr);
+            base.add(224).cast::<usize>().write(magic);
         }
     }
 
@@ -278,6 +282,44 @@ impl NdisOidRequestBuf {
     }
 }
 
+#[inline]
+pub unsafe fn oid_request_id(req: *const NdisOidRequest) -> PVOID {
+    (req as *const u8).add(16).cast::<PVOID>().read()
+}
+
+#[inline]
+pub unsafe fn oid_set_request_id(req: *mut NdisOidRequest, id: PVOID) {
+    (req as *mut u8).add(16).cast::<PVOID>().write(id);
+}
+
+#[inline]
+pub unsafe fn oid_source_reserved_get(req: *const NdisOidRequest, idx: usize) -> usize {
+    (req as *const u8).add(216).cast::<usize>().add(idx).read()
+}
+
+#[inline]
+pub unsafe fn oid_source_reserved_set(req: *mut NdisOidRequest, idx: usize, val: usize) {
+    (req as *mut u8).add(216).cast::<usize>().add(idx).write(val);
+}
+
+#[inline]
+pub unsafe fn oid_copy_completion(dst: *mut NdisOidRequest, src: *const NdisOidRequest) {
+    let sb = src as *const u8;
+    let db = dst as *mut u8;
+    let req_type = sb.add(4).cast::<i32>().read();
+    if req_type == NDIS_REQUEST_METHOD {
+        // OutputBufferLength (52), BytesWritten (60), BytesRead (64), BytesNeeded (68)
+        db.add(52).cast::<u32>().write(sb.add(52).cast::<u32>().read());
+        db.add(60).cast::<u32>().write(sb.add(60).cast::<u32>().read());
+        db.add(64).cast::<u32>().write(sb.add(64).cast::<u32>().read());
+        db.add(68).cast::<u32>().write(sb.add(68).cast::<u32>().read());
+    } else {
+        // BytesWritten/BytesRead (52), BytesNeeded (56)
+        db.add(52).cast::<u32>().write(sb.add(52).cast::<u32>().read());
+        db.add(56).cast::<u32>().write(sb.add(56).cast::<u32>().read());
+    }
+}
+
 pub const OFF_NBL_SOURCE_HANDLE: usize = 120;
 pub const OFF_NBL_STATUS: usize = 140;
 pub const OFF_NBL_PROTOCOL_RESERVED: usize = 64;
@@ -287,6 +329,7 @@ pub type DriverDispatch =
 pub type DriverUnload = Option<unsafe extern "system" fn(driver_object: *mut DriverObject)>;
 
 // Verified offsets from WDK 10.0.26100.0 x64:
+pub const OFF_DEVICE_FLAGS: usize = 48;
 pub const OFF_DRIVER_UNLOAD: usize = 104;
 pub const OFF_DRIVER_MAJOR_FUNCTION: usize = 112;
 
@@ -326,6 +369,12 @@ pub const OFF_ATTACH_MEDIA_TYPE: usize = 72;
 pub const OFF_ATTACH_NET_LUID: usize = 136;
 
 // Safe offset helpers
+#[inline]
+pub unsafe fn device_object_or_flags(dev: *mut DeviceObject, flags: ULONG) {
+    let p = (dev as *mut u8).add(OFF_DEVICE_FLAGS).cast::<ULONG>();
+    p.write(p.read() | flags);
+}
+
 #[inline]
 pub unsafe fn set_driver_unload(drv: *mut DriverObject, f: DriverUnload) {
     let p = (drv as *mut u8).add(OFF_DRIVER_UNLOAD).cast::<DriverUnload>();
@@ -473,6 +522,14 @@ pub unsafe fn nbl_protocol_reserved_get(nbl: *mut NetBufferList, idx: usize) -> 
         .add(OFF_NBL_PROTOCOL_RESERVED)
         .cast::<PVOID>()
         .add(idx)
+        .read()
+}
+
+#[inline]
+pub unsafe fn nbl_source_handle(nbl: *mut NetBufferList) -> NDIS_HANDLE {
+    (nbl as *const u8)
+        .add(OFF_NBL_SOURCE_HANDLE)
+        .cast::<NDIS_HANDLE>()
         .read()
 }
 
@@ -722,6 +779,14 @@ extern "system" {
     ) -> NTSTATUS;
     pub fn ObfDereferenceObject(object: PVOID) -> isize;
     pub fn RtlCheckRegistryKey(relative_to: ULONG, path: *const u16) -> NTSTATUS;
+    pub fn RtlWriteRegistryValue(
+        relative_to: ULONG,
+        path: *const u16,
+        value_name: *const u16,
+        value_type: ULONG,
+        value_data: PVOID,
+        value_length: ULONG,
+    ) -> NTSTATUS;
     pub fn RtlQueryRegistryValuesEx(
         relative_to: ULONG,
         path: *const u16,
@@ -795,6 +860,16 @@ extern "system" {
         ndis_filter_handle: NDIS_HANDLE,
         oid_request: *mut NdisOidRequest,
         status: NDIS_STATUS,
+    );
+    pub fn NdisAllocateCloneOidRequest(
+        source_handle: NDIS_HANDLE,
+        oid_request: *mut NdisOidRequest,
+        pool_tag: ULONG,
+        cloned_oid_request: *mut *mut NdisOidRequest,
+    ) -> NDIS_STATUS;
+    pub fn NdisFreeCloneOidRequest(
+        source_handle: NDIS_HANDLE,
+        request: *mut NdisOidRequest,
     );
     pub fn NdisFSetAttributes(
         ndis_filter_handle: NDIS_HANDLE,

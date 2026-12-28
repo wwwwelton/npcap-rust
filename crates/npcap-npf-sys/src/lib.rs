@@ -83,6 +83,8 @@ fn panic(_info: &PanicInfo) -> ! {
 
 const OPEN_SIGNATURE: u32 = u32::from_le_bytes(*b"OFNP");
 const TX_MAGIC: usize = 0x4E50_5458; // "NPTX" marker in NBL ProtocolReserved[0]
+const INTERNAL_OID_MAGIC: usize = 0x4E50_4F49; // "NPOI" marker in OID SourceReserved[1]
+const CLONE_OID_MAGIC: usize = 0x4E50_434F; // "NPCO" marker in OID SourceReserved[1]
 
 struct CapturedPacket {
     tstamp: TimeVal,
@@ -567,7 +569,7 @@ unsafe fn do_internal_oid_request(
     } else {
         NDIS_REQUEST_QUERY_INFORMATION
     };
-    unsafe { req.init(req_type, oid, buf_ptr, buf_len, pending_ptr) };
+    unsafe { req.init(req_type, oid, buf_ptr, buf_len, pending_ptr, INTERNAL_OID_MAGIC) };
 
     let mut st = unsafe { NdisFOidRequest(fm.adapter_handle, req.raw.as_mut_ptr().cast()) };
     if st == NDIS_STATUS_PENDING {
@@ -742,7 +744,7 @@ unsafe extern "system" fn npf_send_complete_ex(
     while !cur.is_null() {
         let next = unsafe { nbl_next(cur) };
         let magic = unsafe { nbl_protocol_reserved_get(cur, 0) } as usize;
-        if magic == TX_MAGIC {
+        if magic == TX_MAGIC && unsafe { nbl_source_handle(cur) } == fm.adapter_handle {
             let ctx_ptr = unsafe { nbl_protocol_reserved_get(cur, 1) } as *mut TxContext;
             unsafe {
                 nbl_protocol_reserved_set(cur, 0, ptr::null_mut());
@@ -809,7 +811,29 @@ unsafe extern "system" fn npf_oid_request(
     oid_request: *mut NdisOidRequest,
 ) -> NDIS_STATUS {
     let fm = unsafe { &*filter_module_context.cast::<FilterModule>() };
-    unsafe { NdisFOidRequest(fm.adapter_handle, oid_request) }
+    let mut cloned: *mut NdisOidRequest = ptr::null_mut();
+    let alloc_st = unsafe {
+        NdisAllocateCloneOidRequest(
+            fm.adapter_handle,
+            oid_request,
+            NDIS_CLONE_OID_TAG,
+            &mut cloned,
+        )
+    };
+    if alloc_st != NDIS_STATUS_SUCCESS || cloned.is_null() {
+        return alloc_st;
+    }
+    unsafe {
+        oid_source_reserved_set(cloned, 0, oid_request as usize);
+        oid_source_reserved_set(cloned, 1, CLONE_OID_MAGIC);
+        oid_set_request_id(cloned, oid_request_id(oid_request));
+    }
+    let st = unsafe { NdisFOidRequest(fm.adapter_handle, cloned) };
+    if st != NDIS_STATUS_PENDING {
+        unsafe { npf_oid_request_complete(filter_module_context, cloned, st) };
+        return NDIS_STATUS_PENDING;
+    }
+    NDIS_STATUS_PENDING
 }
 
 unsafe extern "system" fn npf_oid_request_complete(
@@ -817,18 +841,34 @@ unsafe extern "system" fn npf_oid_request_complete(
     oid_request: *mut NdisOidRequest,
     status: NDIS_STATUS,
 ) {
-    if !oid_request.is_null() {
-        let req = unsafe { &*(oid_request as *const NdisOidRequestBuf) };
-        let ctx_ptr = unsafe { req.source_ctx() } as *mut PendingOid;
+    if oid_request.is_null() {
+        return;
+    }
+    let tag = unsafe { oid_source_reserved_get(oid_request, 1) };
+    if tag == INTERNAL_OID_MAGIC {
+        let ctx_ptr = unsafe { oid_source_reserved_get(oid_request, 0) } as *mut PendingOid;
         if !ctx_ptr.is_null() {
             let pending = unsafe { &mut *ctx_ptr };
             pending.status = status;
             unsafe { KeSetEvent(&mut pending.event, IO_NO_INCREMENT as i32, FALSE) };
-            return;
+        }
+        return;
+    }
+    if tag == CLONE_OID_MAGIC {
+        let orig = unsafe { oid_source_reserved_get(oid_request, 0) } as *mut NdisOidRequest;
+        let fm = unsafe { &*filter_module_context.cast::<FilterModule>() };
+        if !orig.is_null() {
+            unsafe { oid_copy_completion(orig, oid_request) };
+        }
+        unsafe {
+            oid_source_reserved_set(oid_request, 0, 0);
+            oid_source_reserved_set(oid_request, 1, 0);
+            NdisFreeCloneOidRequest(fm.adapter_handle, oid_request);
+        }
+        if !orig.is_null() {
+            unsafe { NdisFOidRequestComplete(fm.adapter_handle, orig, status) };
         }
     }
-    let fm = unsafe { &*filter_module_context.cast::<FilterModule>() };
-    unsafe { NdisFOidRequestComplete(fm.adapter_handle, oid_request, status) };
 }
 
 // ---------- IRP Dispatch Helpers ----------
@@ -1426,6 +1466,32 @@ fn handle_get_info(
 
 // ---------- DriverEntry & Unload ----------
 
+unsafe fn record_entry_diag(step: u32, status: NTSTATUS) {
+    let path = wch!("\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters");
+    let mut s = step;
+    let mut st = status as u32;
+    let _ = unsafe {
+        RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            path.as_ptr(),
+            wch!("LastEntryStep").as_ptr(),
+            REG_DWORD,
+            (&mut s as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    let _ = unsafe {
+        RtlWriteRegistryValue(
+            RTL_REGISTRY_ABSOLUTE,
+            path.as_ptr(),
+            wch!("LastEntryStatus").as_ptr(),
+            REG_DWORD,
+            (&mut st as *mut u32).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+}
+
 #[no_mangle]
 pub unsafe extern "system" fn DriverEntry(
     driver_object: *mut DriverObject,
@@ -1438,6 +1504,7 @@ pub unsafe extern "system" fn DriverEntry(
     unsafe { KeInitializeSpinLock(&mut global_lock) };
 
     let mut ndis_ver = unsafe { NdisGetVersion() };
+    unsafe { record_entry_diag(1, ndis_ver as NTSTATUS) };
     if ndis_ver < NDIS_RUNTIME_VERSION_620 {
         return NDIS_STATUS_BAD_VERSION;
     }
@@ -1503,11 +1570,15 @@ pub unsafe extern "system" fn DriverEntry(
             &mut dev_obj,
         )
     };
+    unsafe { record_entry_diag(2, status) };
     if status < 0 {
         return status;
     }
 
+    unsafe { device_object_or_flags(dev_obj, DO_DIRECT_IO) };
+
     let sym_status = unsafe { IoCreateSymbolicLink(&sym_name, &dev_name) };
+    unsafe { record_entry_diag(3, sym_status) };
     if sym_status < 0 {
         unsafe { IoDeleteDevice(dev_obj) };
         return sym_status;
@@ -1524,18 +1595,27 @@ pub unsafe extern "system" fn DriverEntry(
         set_major_function(driver_object, IRP_MJ_DEVICE_CONTROL, Some(npf_io_control));
     }
 
+    // Publish global extension before NdisFRegisterFilterDriver because NDIS
+    // may invoke Attach synchronously before registration returns.
+    let ext_ptr = Box::into_raw(drv_ext);
+    unsafe { G_EXT = ext_ptr };
+    let drv_ext = unsafe { &mut *ext_ptr };
+
     let fchars = build_lwf_characteristics(drv_ext.ndis_version, false);
     let mut filter_handle: NDIS_HANDLE = ptr::null_mut();
     let reg_st = unsafe {
         NdisFRegisterFilterDriver(
             driver_object,
-            driver_object.cast(),
+            ext_ptr.cast(),
             &fchars,
             &mut filter_handle,
         )
     };
+    unsafe { record_entry_diag(4, reg_st) };
     if reg_st != NDIS_STATUS_SUCCESS {
         unsafe {
+            G_EXT = ptr::null_mut();
+            drop(Box::from_raw(ext_ptr));
             IoDeleteSymbolicLink(&sym_name);
             IoDeleteDevice(dev_obj);
         }
@@ -1549,7 +1629,7 @@ pub unsafe extern "system" fn DriverEntry(
         if unsafe {
             NdisFRegisterFilterDriver(
                 driver_object,
-                driver_object.cast(),
+                ext_ptr.cast(),
                 &fchars_wifi,
                 &mut wifi_handle,
             )
@@ -1560,10 +1640,11 @@ pub unsafe extern "system" fn DriverEntry(
     }
 
     if drv_ext.loopback_support {
-        let _ = unsafe { drv_ext.wfp.init(dev_obj) };
+        let wfp_st = unsafe { drv_ext.wfp.init(dev_obj) };
+        unsafe { record_entry_diag(5, wfp_st) };
     }
 
-    unsafe { G_EXT = Box::into_raw(drv_ext) };
+    unsafe { record_entry_diag(6, STATUS_SUCCESS) };
     STATUS_SUCCESS
 }
 
